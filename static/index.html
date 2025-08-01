@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html>
+<body>
+
+<label for="roomSelect">Choose a room:</label>
+<select id="roomSelect"></select><br><br>
+
+<input id="name" placeholder="Nick"/>
+<input id="room" placeholder="Room Name"/>
+
+<button onclick="connect()">Join Room</button>
+<div id="chat" style="display:none;">
+    <input id="msg"/>
+    <button onclick="send()">Post</button>
+    <ul id="messages"></ul>
+</div>
+
+<script>
+    let ws;
+    let userName;
+
+    function setCookie(name, value, minutes, suffix = "") {
+        const expiresDate = new Date(Date.now() + minutes * 60000);
+        const expires = expiresDate.toUTCString();
+        //const expires = new Date(Date.now() + minutes * 60000).toUTCString();
+        document.cookie = `${name}${suffix}=${value}; expires=${expires}; path=/`;
+
+        // Expire timestamp bilgisini ayrı bir çerezde sakla
+        document.cookie = `${name}${suffix}_exp=${expiresDate.getTime()}; expires=${expires}; path=/`;
+    }
+
+    function getCookie(name, suffix = "") {
+        const cookie = document.cookie.split('; ').find(row => row.startsWith(name + suffix + '='));
+        return cookie ? cookie.split('=')[1] : '';
+    }
+
+    function IsTokenRefreshTime(name, minutes, suffix = "") {
+        const exp = getCookie(name, suffix + "_exp");
+        if (!exp) return true; // expire bilgisi yoksa yenilemek güvenlidir
+
+        const expiresAt = parseInt(exp, 10);
+        const now = Date.now();
+
+        // Eğer kalan süre, verilen dakikadan azsa true döner
+        const remainingMs = expiresAt - now;
+        return remainingMs < minutes * 60000;
+    }
+
+    function connect() {
+        userName = document.getElementById("name").value;
+        const name = document.getElementById("name").value;
+        const room = document.getElementById("room").value;
+
+        //Token
+        const suffix = "_" + userName;
+        const token = getCookie("token", suffix);
+        //-----------------
+        ws = new WebSocket("ws://localhost:8080/ws?room=" + room + "&name=" + name + "&token=" + token);
+
+        ws.onclose = () => {
+            console.log("WebSocket connection closed.");
+        };
+        ws.onerror = () => {
+            console.log("WebSocket error.");
+        };
+        document.getElementById("chat").style.display = "block";
+
+        ws.onmessage = function (event) {
+            try {
+                const data = JSON.parse(event.data);
+
+                if (data.type === "rooms") {
+                    // ✅ Update room dropdown
+                    const select = document.getElementById("roomSelect");
+                    select.innerHTML = ""; // clear
+
+                    data.rooms.forEach(room => {
+                        const option = document.createElement("option");
+                        option.value = room;
+                        option.text = room;
+                        select.appendChild(option);
+                    });
+                } else if (data.type === "Token") {
+                    const suffix = "_" + data.userName;
+                    setCookie("token", data.token, 60, suffix);
+                    setCookie("refreshToken", data.refreshToken, 120, suffix);
+                    console.log("📌 Token updated for", data.userName, "via cookie:", data.token);
+                    document.getElementById("name").readOnly = true;
+                } else {
+                    console.log("else text message")
+                    // Chat mesajı
+                    const li = document.createElement("li");
+                    li.innerText = data.content;
+                    document.getElementById("messages").appendChild(li);
+                }
+            } catch {
+                console.log("Normal text message")
+                // 📩 Normal text message
+                const li = document.createElement("li");
+                li.innerText = event.data;
+                document.getElementById("messages").appendChild(li);
+            }
+        };
+    }
+
+    window.addEventListener("beforeunload", () => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.close();
+        }
+    });
+
+    function send() {
+        const msg = document.getElementById("msg").value;
+        const suffix = "_" + userName;
+        const token = getCookie("token", suffix);
+        //const refreshToken = getCookie("refreshToken", suffix);
+        var refreshToken = "";
+        //RefreshToken 15 dakka kala saat basi 1 kere gitmeli...
+        if (IsTokenRefreshTime("token", 15, suffix)) {
+            refreshToken = getCookie("refreshToken", suffix);
+        }
+
+        if (ws && ws.readyState === WebSocket.OPEN) {
+            const messageObj = {
+                type: "Message",
+                token: token,
+                refreshToken: refreshToken,
+                userName: userName,
+                content: msg
+            };
+            ws.send(JSON.stringify(messageObj));
+            document.getElementById("msg").value = "";
+        }
+    }
+
+    window.onload = function () {
+        fetch("/rooms?token=123456")
+            .then(response => response.json())
+            .then(rooms => {
+                const select = document.getElementById("roomSelect");
+                rooms?.forEach(room => {
+                    const option = document.createElement("option");
+                    option.value = room;
+                    option.text = room;
+                    select.appendChild(option);
+                });
+            });
+    };
+</script>
+</body>
+</html>
